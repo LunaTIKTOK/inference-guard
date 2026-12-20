@@ -1,0 +1,36 @@
+# Native inference guard
+
+This port runs the asynchronous routing state machine in Rust. It adds no Python
+dependency. Provider transport is a trusted adapter supplied by the application;
+this branch does not replace the stable Python HTTP client.
+
+```sh
+cargo test --locked --manifest-path native/Cargo.toml --all-targets
+cargo run --locked --manifest-path native/Cargo.toml --example fault_drill
+```
+
+The example uses two decision-compatible synthetic providers. One hangs; the
+other returns JSON whose integer amount must match an independent fixture.
+The test suite covers routing admission, capacity, cooldown, strict output
+parsing, terminal outcomes, and the total deadline.
+
+## Scope and tradeoffs
+
+- Route names are individually allowed and each route declares its supported
+  contract. Local concurrency is bounded with a semaphore per route. Provider
+  aliases do not share a quota, and process replicas do not share local state.
+- The router aborts its local Tokio task when the request ends or times out.
+  This cannot retract work the provider already accepted. Adapters must yield,
+  disable their own retries when hard call limits matter, and never perform
+  side effects that this router could duplicate.
+- A result must be a bounded JSON object without duplicate keys or non-finite
+  numbers and pass the supplied check. The check must be fast and trusted;
+  its panic propagates rather than returning an accepted result.
+- Slot release is tied to the lifetime of the local task. The trace's dispatch
+  flag means the task was admitted and launched locally, not that bytes reached
+  a provider. Runtime scheduling, provider transport, and output truth are not
+  formally verified. No measured performance claim against the Python client.
+- Before migrating production traffic, use the same real HTTP adapter, measured
+  workloads, error budget, and replay fixtures. Compare correct on-time
+  completions, cost per accepted result, and p95/p99 latency under bursts and
+  correlated outages. Keep the Python entry point until parity is established.

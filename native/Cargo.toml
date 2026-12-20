@@ -1,0 +1,15 @@
+[package]
+name = "petit-lapin-inference-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Native deadline and admission control for read-only inference"
+
+[dependencies]
+serde = "1.0"
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "test-util"] }
