@@ -67,6 +67,17 @@ async fn main() {
         "/rate",
         "/refused",
         "/denied",
+        "/float",
+        "/exponent",
+        "/big-int",
+        "/bool",
+        "/string",
+        "/duplicate",
+        "/escaped-key",
+        "/array",
+        "/extra-key",
+        "/at-byte-limit",
+        "/over-byte-limit",
     ];
     let path = paths.iter().copied().find(|path| *path == args[2]).unwrap();
     let allowed = names(&["primary", "backup"]);
@@ -86,7 +97,7 @@ async fn main() {
             capacity: 1,
         })
         .collect();
-    let outcome = Router::new(routes, 4096)
+    let outcome = Router::new(routes, 64)
         .unwrap()
         .run(
             Request {

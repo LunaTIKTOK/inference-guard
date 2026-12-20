@@ -18,6 +18,24 @@ CASES = {
     "/refused": ["refused"],
     "/denied": ["denied"],
 }
+PAYLOADS = {
+    "/wrong": '{"value":36}',
+    "/float": '{"value":35.0}',
+    "/exponent": '{"value":3.5e1}',
+    "/big-int": '{"value":18446744073709551617}',
+    "/bool": '{"value":true}',
+    "/string": '{"value":"35"}',
+    "/duplicate": r'{"value":36,"val\u0075e":35}',
+    "/escaped-key": r'{"val\u0075e":35}',
+    "/array": '[{"value":35}]',
+    "/extra-key": '{"value":35,"note":null}',
+    "/at-byte-limit": r'{"value":35}'.ljust(64),
+    "/over-byte-limit": r'{"value":35}'.ljust(65),
+}
+CASES.update({
+    path: ["accepted"] if path in {"/escaped-key", "/at-byte-limit"} else ["invalid", "accepted"]
+    for path in PAYLOADS
+})
 CODES = {Code.TIMEOUT: "timeout", Code.INVALID: "invalid", Code.DENIED: "denied"}
 
 
@@ -45,7 +63,7 @@ async def run_case(executable, first):
                       "/denied": "403 Forbidden"}.get(path, "200 OK")
             data = json.dumps({
                 "choices": [{
-                    "message": {"content": json.dumps({"value": 36 if path == "/wrong" else 35})},
+                    "message": {"content": PAYLOADS.get(path, '{"value":35}')},
                     "finish_reason": "content_filter" if path == "/refused" else "stop",
                 }],
             }).encode()
@@ -66,8 +84,9 @@ async def run_case(executable, first):
     try:
         async with httpx.AsyncClient(trust_env=False) as client:
             base = f"http://127.0.0.1:{port}"
-            router = Router([Route(name, contract, ChatEndpoint(client, base + path, "fixture"), .25)
-                             for name, path in (("primary", first), ("backup", "/ok"))])
+            router = Router([Route(name, contract, ChatEndpoint(client, base + path, "fixture", max_response_bytes=4096), .25)
+                             for name, path in (("primary", first), ("backup", "/ok"))],
+                            max_output_bytes=64)
             outcome = await router.run(Call("synthetic", "proof.v1", allowed,
                                             lambda obj: type(obj.get("value")) is int
                                             and obj == {"value": 35}, 2, 2))

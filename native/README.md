@@ -25,9 +25,13 @@ PYTHONPATH=. python native/parity/run.py native/target/debug/examples/loopback_p
 
 Both routers see the same synthetic loopback responses. The check compares
 the final decision, validated value, ordered attempt codes, and requests that
-actually reached the server. It covers a correct reply, a wrong value, a hung
-provider, a 503, a 429, a refusal, and a 403. Refusal and denial must not dispatch
-a fallback. The native example uses a deliberately loopback-only fixture
+actually reached the server. Eighteen cases cover common provider failures and
+one explicit application contract: a JSON object with exactly one key,
+`value`, whose value is the integer 35. The same 64-byte output cap applies
+to both routers. The cases cover duplicate versus equivalent escaped keys,
+float/exponent spellings, other value types, and the exact byte boundary.
+Refusal and denial must not dispatch a fallback. This is not a general claim
+that the runtimes parse every JSON number identically. The native example uses a deliberately loopback-only fixture
 transport, not a reusable HTTP client. This demonstrates scenario parity,
 not cancellation parity at the transport boundary or speed under load.
 
