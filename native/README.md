@@ -14,6 +14,23 @@ other returns JSON whose integer amount must match an independent fixture.
 The test suite covers routing admission, capacity, cooldown, strict output
 parsing, terminal outcomes, and the total deadline.
 
+## Cross-runtime loopback check
+
+From the repo root, with Python's `http` extra installed:
+
+```sh
+cargo build --locked --manifest-path native/Cargo.toml --example loopback_parity
+PYTHONPATH=. python native/parity/run.py native/target/debug/examples/loopback_parity
+```
+
+Both routers see the same synthetic loopback responses. The check compares
+the final decision, validated value, ordered attempt codes, and requests that
+actually reached the server. It covers a correct reply, a wrong value, a hung
+provider, a 503, a 429, a refusal, and a 403. Refusal and denial must not dispatch
+a fallback. The native example uses a deliberately loopback-only fixture
+transport, not a reusable HTTP client. This demonstrates scenario parity,
+not cancellation parity at the transport boundary or speed under load.
+
 ## Scope and tradeoffs
 
 - Route names are individually allowed and each route declares its supported
