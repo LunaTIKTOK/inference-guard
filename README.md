@@ -35,7 +35,9 @@ from inference_guard.http import ChatEndpoint
 
 async def extract_invoice(primary_url, backup_url, primary_key, backup_key, source_cents):
     contract = frozenset({"invoice.v1"})
-    async with httpx.AsyncClient(trust_env=False) as client:
+    async with httpx.AsyncClient(
+        trust_env=False, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+    ) as client:
         primary = ChatEndpoint(client, primary_url, "primary-model", primary_key)
         backup = ChatEndpoint(client, backup_url, "backup-model", backup_key)
         router = Router([
@@ -66,22 +68,28 @@ do not establish model equivalence or verify legal authority.
 
 ## What is enforced
 
-- One monotonic deadline includes all attempts and acceptance. No hedging or
-  hidden retries. Exhausted provider slots are skipped, not queued.
+- One monotonic deadline includes all attempts and acceptance. The router does
+  not hedge or retry a named route. Injected adapters and transports may retry
+  independently unless configured otherwise. Busy routes are skipped, not queued.
 - Each named endpoint is called at most once per request, only if explicitly
   allowed and declared compatible. A provider 429 cools down that route in the
-  current router without sleeping the caller. Refusals, denied requests and
+  current router from the time the adapter reports it, even if the initiating
+  caller stopped waiting. Refusals, denied requests and
   unclassified errors terminate; they are not routed around.
 - Ambiguous JSON (duplicate keys, non-finite numbers), oversized output and
   values the caller rejects never count as success. Provider error bodies and
   prompts are not stored in the attempt trace. Returned values are still
   application data and may contain sensitive information.
-- Late results are ignored. If an adapter keeps running after cancellation, its
+- Late successful results are not returned. A terminal refusal or denial already
+  observed is never reclassified as a timeout. An endpoint may still produce a
+  refusal after the router has stopped waiting; the router cannot act on unseen results. If an adapter keeps running after cancellation, its
   slot stays occupied until it exits. This does not cancel provider-side
   compute, charges or other work. Do not use this library to retry side effects.
 - The event loop must stay responsive, and acceptance predicates must be short,
   deterministic, and side-effect free. The timeout is not process isolation.
-  Capacity and cooldowns are process-local, not a distributed quota or breaker.
+  Capacity and cooldowns are per route name and process, not a distributed quota.
+  Aliases for the same physical provider do not share limits; use one route for
+  a shared quota, or enforce the shared quota at the provider gateway.
 - The optional adapter accepts HTTPS or local loopback HTTP, disallows redirects,
   and requests uncompressed JSON. Use trusted endpoint configuration and
   egress controls. It is tested with an HTTP fixture, not a live provider.

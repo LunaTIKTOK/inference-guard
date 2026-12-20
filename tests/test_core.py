@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from unittest.mock import patch
 
 from inference_guard import Call, Code, ProviderFailure, Route, Router
 
@@ -76,6 +77,60 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         out = await Router(routes).run(call(deadline_s=0.005))
         self.assertEqual(out.code, Code.DEADLINE)
         self.assertEqual(len(out.attempts), 1)
+
+    async def test_completion_time_not_observer_time_sets_attempt_deadline(self):
+        original_wait = asyncio.wait
+
+        async def delayed_observer(*args, **kwargs):
+            result = await original_wait(*args, **kwargs)
+            await asyncio.sleep(0.07)
+            return result
+
+        async def refused(_):
+            raise ProviderFailure(Code.REFUSED)
+
+        for provider, expected in [(valid, Code.OK), (refused, Code.REFUSED)]:
+            with self.subTest(expected=expected):
+                router = Router([route("primary", provider, 0.04), route("backup", valid)])
+                with patch("inference_guard.core.asyncio.wait", side_effect=delayed_observer):
+                    result = await router.run(call())
+                self.assertEqual(result.code, expected)
+                self.assertEqual([item.route for item in result.attempts], ["primary"])
+
+    async def test_success_is_not_returned_after_overall_deadline(self):
+        original_wait = asyncio.wait
+
+        async def delayed_observer(*args, **kwargs):
+            result = await original_wait(*args, **kwargs)
+            await asyncio.sleep(0.06)
+            return result
+
+        router = Router([route("primary", valid)])
+        with patch("inference_guard.core.asyncio.wait", side_effect=delayed_observer):
+            result = await router.run(call(deadline_s=0.03))
+        self.assertEqual((result.code, result.value), (Code.DEADLINE, None))
+
+    async def test_429_cooldown_survives_initiator_cancellation(self):
+        started, reported = asyncio.Event(), asyncio.Event()
+
+        async def reports_after_cancel(_):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                reported.set()
+                raise ProviderFailure(Code.RATE_LIMIT, retry_after=60) from None
+
+        router = Router([route("primary", reports_after_cancel, 0.3),
+                         route("backup", valid)])
+        request = asyncio.create_task(router.run(call()))
+        await asyncio.wait_for(started.wait(), 1)
+        request.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await request
+        await asyncio.wait_for(reported.wait(), 1)
+        result = await router.run(call())
+        self.assertEqual([a.code for a in result.attempts], [Code.COOLDOWN, Code.OK])
 
     async def test_attempt_count_does_not_reset_on_fallback(self):
         async def unavailable(_):

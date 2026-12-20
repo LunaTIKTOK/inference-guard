@@ -158,8 +158,19 @@ class Router:
         self._loop = None
 
     def _start(self, state: _State, prompt: str) -> asyncio.Task:
+        clock = asyncio.get_running_loop().time
+
         async def invoke():
-            return await state.route.infer(prompt)
+            try:
+                raw = await state.route.infer(prompt)
+            except ProviderFailure as failure:
+                finished_at = clock()
+                if failure.code is Code.RATE_LIMIT:
+                    state.ready_at = max(state.ready_at, finished_at + failure.retry_after)
+                return finished_at, failure.code, None
+            except Exception:
+                return clock(), Code.INTERNAL, None
+            return clock(), Code.OK, raw
 
         task = asyncio.create_task(invoke())
         state.active.add(task)
@@ -191,6 +202,7 @@ class Router:
                 continue
             start = loop.time()
             remaining = deadline - start
+            attempt_deadline = min(deadline, start + route.timeout_s)
             if remaining <= 0:
                 return result(Code.DEADLINE)
             if dispatched >= call.max_attempts:
@@ -206,26 +218,22 @@ class Router:
             dispatched += 1
             value = None
             try:
-                done, _ = await asyncio.wait({task}, timeout=min(remaining, route.timeout_s))
+                await asyncio.wait({task}, timeout=attempt_deadline - start)
             except asyncio.CancelledError:
                 task.cancel()
                 raise
 
-            if not done or loop.time() >= min(deadline, start + route.timeout_s):
+            if not task.done():
                 task.cancel()
                 code = Code.TIMEOUT
+            elif task.cancelled():
+                code = Code.UNAVAILABLE  # The adapter self-cancelled.
             else:
-                try:
-                    raw = task.result()
-                except ProviderFailure as failure:
-                    code = failure.code
-                    if code is Code.RATE_LIMIT:
-                        state.ready_at = max(state.ready_at, loop.time() + failure.retry_after)
-                except asyncio.CancelledError:
-                    code = Code.UNAVAILABLE  # The adapter self-cancelled.
-                except Exception:
-                    code = Code.INTERNAL
-                else:
+                completed, code, raw = task.result()
+                # A known terminal failure must never become a retryable timeout.
+                if completed >= attempt_deadline and (code is Code.OK or code in _RETRYABLE):
+                    code = Code.TIMEOUT
+                if code is Code.OK and loop.time() < deadline:
                     value = _parse_object(raw, self._max_output_bytes)
                     try:
                         code = Code.OK if value is not None and call.accept(value) is True else Code.INVALID
