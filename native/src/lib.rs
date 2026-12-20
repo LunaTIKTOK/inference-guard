@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use std::{
     collections::HashSet,
     future::Future,
+    panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
@@ -231,8 +232,12 @@ impl Router {
                 }
                 Some(Ok((_, Ok(_)))) if Instant::now() >= deadline => (Code::Deadline, None),
                 Some(Ok((_, Ok(raw)))) => match strict_json::object(&raw, self.max_output_bytes) {
-                    Some(value) if accept(&value) => (Code::Accepted, Some(value)),
-                    _ => (Code::Invalid, None),
+                    Some(value) => match catch_unwind(AssertUnwindSafe(|| accept(&value))) {
+                        Ok(true) => (Code::Accepted, Some(value)),
+                        Ok(false) => (Code::Invalid, None),
+                        Err(_) => (Code::Internal, None),
+                    },
+                    None => (Code::Invalid, None),
                 },
             };
 

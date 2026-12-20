@@ -187,3 +187,68 @@ async fn demand_in_excess_of_capacity_does_not_queue() {
     release.notify_one();
     assert_eq!(first.await.unwrap().code, Code::Accepted);
 }
+
+#[tokio::test(start_paused = true)]
+async fn dropping_caller_releases_permit_without_fallback() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backups = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let ended = Arc::new(tokio::sync::Notify::new());
+
+    struct OnDrop(Arc<tokio::sync::Notify>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.0.notify_one();
+        }
+    }
+
+    let (a, s, e) = (attempts.clone(), started.clone(), ended.clone());
+    let primary = route("primary", move |prompt| {
+        if a.fetch_add(1, Ordering::Relaxed) > 0 {
+            return good(prompt);
+        }
+        let (s, e) = (s.clone(), e.clone());
+        Box::pin(async move {
+            let _guard = OnDrop(e);
+            s.notify_one();
+            pending().await
+        })
+    });
+    let b = backups.clone();
+    let backup = route("backup", move |prompt| {
+        b.fetch_add(1, Ordering::Relaxed);
+        good(prompt)
+    });
+    let router = Arc::new(Router::new(vec![primary, backup], 1024).unwrap());
+    let other = router.clone();
+    let first = tokio::spawn(async move {
+        other
+            .run(request(&names(&["primary", "backup"]), 100), accepts)
+            .await
+    });
+    started.notified().await;
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    ended.notified().await;
+    let next = router
+        .run(request(&names(&["primary", "backup"]), 100), accepts)
+        .await;
+    assert_eq!(next.code, Code::Accepted);
+    assert_eq!(next.attempts[0].route, "primary");
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    assert_eq!(backups.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn predicate_panic_is_not_a_provider_failure() {
+    let r = Router::new(vec![route("primary", good), route("backup", good)], 1024).unwrap();
+    let out = r
+        .run(request(&names(&["primary", "backup"]), 100), |_| {
+            panic!("fixture")
+        })
+        .await;
+    assert_eq!(
+        (out.code, out.attempts.len(), out.value),
+        (Code::Internal, 1, None)
+    );
+}

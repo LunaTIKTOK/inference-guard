@@ -24,12 +24,17 @@ parsing, terminal outcomes, and the total deadline.
   disable their own retries when hard call limits matter, and never perform
   side effects that this router could duplicate.
 - A result must be a bounded JSON object without duplicate keys or non-finite
-  numbers and pass the supplied check. The check must be fast and trusted;
-  its panic propagates rather than returning an accepted result.
+  numbers and pass the supplied check. The check must be fast and trusted.
+  In unwind-enabled builds a validator panic returns Internal; the process panic
+  hook still runs. Aborting builds cannot recover. Rust and Python do not have
+  identical JSON number and depth behavior; pin and test the numeric bounds of
+  the particular acceptance contract before cross-runtime migration.
 - Slot release is tied to the lifetime of the local task. The trace's dispatch
   flag means the task was admitted and launched locally, not that bytes reached
   a provider. Runtime scheduling, provider transport, and output truth are not
-  formally verified. No measured performance claim against the Python client.
+  formally verified. The timeout orders observations, not remote events:
+  a terminal result must have been published to this router before its timer
+  selects fallback. No measured performance claim against the Python client.
 - Before migrating production traffic, use the same real HTTP adapter, measured
   workloads, error budget, and replay fixtures. Compare correct on-time
   completions, cost per accepted result, and p95/p99 latency under bursts and
