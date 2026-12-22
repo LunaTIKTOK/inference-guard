@@ -1,0 +1,46 @@
+diff --git a/lib/crewai/src/crewai/memory/recall_flow.py b/lib/crewai/src/crewai/memory/recall_flow.py
+index f952199..a7db785 100644
+--- a/lib/crewai/src/crewai/memory/recall_flow.py
++++ b/lib/crewai/src/crewai/memory/recall_flow.py
+@@ -12,7 +12,7 @@ from __future__ import annotations
+ 
+ from concurrent.futures import ThreadPoolExecutor, as_completed
+ import contextvars
+-from datetime import datetime
++from datetime import datetime, timezone
+ import logging
+ from typing import Any, ClassVar
+ from uuid import uuid4
+@@ -93,6 +93,10 @@ class RecallFlow(Flow[RecallState]):
+         Returns the findings list.
+         """
+         search_categories = self._merged_categories()
++        time_cutoff = self.state.time_cutoff
++        if time_cutoff is not None and time_cutoff.utcoffset() is not None:
++            # MemoryRecord stores naive UTC timestamps.
++            time_cutoff = time_cutoff.astimezone(timezone.utc).replace(tzinfo=None)
+ 
+         def _search_one(
+             embedding: list[float], scope: str
+@@ -104,8 +108,8 @@ class RecallFlow(Flow[RecallState]):
+                 limit=self.state.limit * _RECALL_OVERSAMPLE_FACTOR,
+                 min_score=0.0,
+             )
+-            if self.state.time_cutoff and raw:
+-                raw = [(r, s) for r, s in raw if r.created_at >= self.state.time_cutoff]
++            if time_cutoff is not None and raw:
++                raw = [(r, s) for r, s in raw if r.created_at >= time_cutoff]
+             if not self.state.include_private and raw:
+                 raw = [
+                     (r, s)
+@@ -226,7 +230,9 @@ class RecallFlow(Flow[RecallState]):
+             if analysis.time_filter:
+                 try:
+                     self.state.time_cutoff = datetime.fromisoformat(
+-                        analysis.time_filter
++                        analysis.time_filter[:-1] + "+00:00"
++                        if analysis.time_filter.endswith("Z")
++                        else analysis.time_filter
+                     )
+                 except ValueError:
+                     pass
