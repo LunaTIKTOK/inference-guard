@@ -1,0 +1,6 @@
+[
+  {
+    "old": "        # OpenRouter expects \"xhigh\" instead of \"max\" for reasoning_effort.\n        if non_default_params.get(\"reasoning_effort\") == \"max\":\n            non_default_params = {**non_default_params, \"reasoning_effort\": \"xhigh\"}",
+    "new": "        # Preserve the caller's dict when extracting OpenRouter-only parameters.\n        if non_default_params.get(\"reasoning_effort\") == \"max\":\n            non_default_params = non_default_params.copy()"
+  }
+]

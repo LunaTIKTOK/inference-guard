@@ -1,0 +1,72 @@
+--- a/litellm/llms/openrouter/chat/transformation.py
++++ b/litellm/llms/openrouter/chat/transformation.py
+@@ -90,9 +90,9 @@
+         model: str,
+         drop_params: bool,
+     ) -> dict[str, object]:
+-        # OpenRouter expects "xhigh" instead of "max" for reasoning_effort.
++        # Preserve the caller's dict when extracting OpenRouter-only parameters.
+         if non_default_params.get("reasoning_effort") == "max":
+-            non_default_params = {**non_default_params, "reasoning_effort": "xhigh"}
++            non_default_params = non_default_params.copy()
+ 
+         mapped_openai_params: Final = super().map_openai_params(non_default_params, optional_params, model, drop_params)
+ 
+--- a/tests/unit/llms/openrouter/chat/test_openrouter_chat_transformation.py
++++ b/tests/unit/llms/openrouter/chat/test_openrouter_chat_transformation.py
+@@ -600,20 +600,20 @@
+     assert "thinking" in supported_params
+ 
+ 
+-def test_openrouter_reasoning_effort_max_maps_to_xhigh():
+-    """
+-    OpenRouter expects 'xhigh' instead of 'max' for reasoning_effort.
+-    """
++@pytest.mark.parametrize("stream", [False, True])
++@pytest.mark.parametrize("effort", ["max", "high", "xhigh"])
++def test_openrouter_reasoning_effort_passes_through(effort, stream):
++    """OpenRouter accepts max, high, and xhigh as distinct effort values."""
+     config = OpenrouterConfig()
+ 
+     result = config.map_openai_params(
+-        non_default_params={"reasoning_effort": "max"},
++        non_default_params={"reasoning_effort": effort, "stream": stream},
+         optional_params={},
+         model="openrouter/deepseek/deepseek-r1",
+         drop_params=False,
+     )
+ 
+-    assert result["reasoning_effort"] == "xhigh"
++    assert result["reasoning_effort"] == effort
+ 
+ 
+ def test_openrouter_reasoning_effort_max_does_not_mutate_caller_dict():
+@@ -621,16 +621,24 @@
+     map_openai_params must not mutate the caller-supplied non_default_params dict.
+     """
+     config = OpenrouterConfig()
+-    original_params = {"reasoning_effort": "max"}
+-
+-    config.map_openai_params(
++    extras = {
++        "transforms": ["middle-out"],
++        "models": ["deepseek/deepseek-r1"],
++        "route": "fallback",
++    }
++    original_params = {"reasoning_effort": "max", **extras}
++    expected_params = original_params.copy()
++
++    result = config.map_openai_params(
+         non_default_params=original_params,
+         optional_params={},
+         model="openrouter/deepseek/deepseek-r1",
+         drop_params=False,
+     )
+ 
+-    assert original_params["reasoning_effort"] == "max"
++    assert original_params == expected_params
++    assert result["reasoning_effort"] == "max"
++    assert result["extra_body"] == extras
+ 
+ 
+ def test_openrouter_reasoning_effort_xhigh_passes_through():
